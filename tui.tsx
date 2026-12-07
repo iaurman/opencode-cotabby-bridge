@@ -122,21 +122,24 @@ export default Plugin.define({
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let reconnectDelay = 500
     let sequence = 0
-    let lastSignature = ""
     let lastSentSignature = ""
-    let lastChangeAt = 0
     let lastDismissed = false
     let loggedEditor = false
     // The composer instance and the exact prefix/suffix we last reported. Kept so an accept can
     // insert into the same editor without re-reading focus (which can briefly be null while the
-    // TUI re-renders the inserted text) and so the next poll does not mistake our own insertion
-    // for a user edit and trigger a fresh, slow generation.
+    // TUI re-renders the inserted text) and so our own insertion is not mistaken for a user edit.
     let lastEditor: any = null
     let lastDraft = { prefix: "", suffix: "" }
     let ghostLogged = false
-    // Accepts are consumed from Cotabby's already-buffered tail. Polling must not race that tail
-    // by requesting a fresh generation in the same instant, so the composer is left alone briefly
-    // after each insert.
+    // The focused composer and its EditBuffer subscriptions. Updates are event-driven; there is no
+    // per-tick `plainText` read.
+    let attachedEditor: any = null
+    let attachedBuffer: any = null
+    let sendTimer: ReturnType<typeof setTimeout> | null = null
+    // Only used on an OpenTUI version without the EditBuffer event API; 2 Hz instead of the old 20.
+    let fallbackTimer: ReturnType<typeof setInterval> | null = null
+    // Accepts are consumed from Cotabby's already-buffered tail; the composer is left alone briefly
+    // after each insert so that tail stays available for the next press.
     let suppressPollUntil = 0
 
     // MARK: - Transport
@@ -571,7 +574,7 @@ export default Plugin.define({
       }
       if (message.type === "accept") {
         if (!current) return
-        // Prefer the composer captured at poll time. `focusedEditor()` re-reads the renderer, and
+        // Prefer the composer captured on focus/content events. `focusedEditor()` re-reads the renderer, and
         // while the TUI re-renders an inserted chunk that can momentarily return null — which is
         // how rapid repeated accepts were losing a press.
         const editor =
@@ -593,10 +596,9 @@ export default Plugin.define({
               after.prefix.length >= expectedPrefixLength
                 ? after
                 : { prefix: lastDraft.prefix + message.text, suffix: lastDraft.suffix }
-            lastSignature = `${lastDraft.prefix}\u0000${lastDraft.suffix}`
             // The insertion came from us; Cotabby still owns the buffered tail. Do not treat it as
-            // an unsent edit (that would clear the tail and regenerate after 80 ms).
-            lastSentSignature = lastSignature
+            // an unsent edit (that would clear the tail and regenerate after the debounce).
+            lastSentSignature = `${lastDraft.prefix}\u0000${lastDraft.suffix}`
           } catch {
             debug("insertText failed")
           }
@@ -609,29 +611,19 @@ export default Plugin.define({
       }
     }
 
-    // MARK: - Polling the composer
+    // MARK: - Composer events
 
-    const poll = () => {
+    // Event-driven instead of sampling `plainText` on a timer. The textarea's EditBuffer emits
+    // `content-changed` and `cursor-changed` (the same events the host UI uses), and the renderer
+    // emits `focused_editor` when the composer gains or loses focus. No periodic buffer read.
+    const promptRoute = (): { isSession: boolean; sessionID?: string } | null => {
       const route: any = (context.ui.router as any).current?.()
-      // The initial screen is `home` (no session yet); its composer still deserves completion.
-      const isSession = route?.type === "session"
-      const isPrompt = isSession || route?.type === "home"
-      // Publish even when the composer is not focused: the external editor has focus in that
-      // moment, and the nvim side needs the conversation before the first keystroke.
-      if (isSession) publishContext(route.sessionID)
-      const editor = focusedEditor()
+      if (route?.type === "session") return { isSession: true, sessionID: route.sessionID }
+      if (route?.type === "home") return { isSession: false }
+      return null
+    }
 
-      if (!isPrompt || !editor || insideDialog(editor)) {
-        if (!lastDismissed) {
-          lastDismissed = true
-          send({ type: "dismiss" })
-        }
-        showSuggestion(null)
-        return
-      }
-      lastDismissed = false
-      lastEditor = editor
-      // Reattach every poll: the composer row is recreated when navigating.
+    const attachPlacement = (editor: any, isSession: boolean) => {
       if (isSession) {
         setHomeAttached(false)
         // "composer" uses the real `session.composer.top` slot; "footer" uses the footer.
@@ -644,31 +636,37 @@ export default Plugin.define({
       // "ghost" draws an absolute overlay at the caret instead of touching the host layout.
       if (placement === "ghost") updateGhost(editor)
       else setGhostRect(null)
+    }
 
-      // Let an accept finish landing (and Cotabby's follow-up `suggestion` arrive) before the poll
-      // is allowed to interpret the new text as a user edit and request another generation.
-      if (Date.now() < suppressPollUntil) return
+    const scheduleSend = () => {
+      if (sendTimer) clearTimeout(sendTimer)
+      sendTimer = setTimeout(() => {
+        sendTimer = null
+        sendCurrentContext()
+      }, 80)
+    }
 
-      if (!loggedEditor) {
-        loggedEditor = true
-        debug(`editor found plainText=${(editor.plainText ?? "").length}`)
+    const sendCurrentContext = () => {
+      const editor = attachedEditor
+      if (!editor || editor.isDestroyed) return
+      // Let an accept finish landing (and Cotabby's follow-up `suggestion` arrive) before treating
+      // the new text as a user edit. Re-check after the window instead of dropping the change.
+      const wait = suppressPollUntil - Date.now()
+      if (wait > 0) {
+        if (sendTimer) clearTimeout(sendTimer)
+        sendTimer = setTimeout(() => {
+          sendTimer = null
+          sendCurrentContext()
+        }, wait + 5)
+        return
       }
+      const route = promptRoute()
+      if (!route || insideDialog(editor)) return
 
       const { prefix, suffix } = draft(editor)
       lastDraft = { prefix, suffix }
       const signature = `${prefix}\u0000${suffix}`
-
-      if (signature !== lastSignature) {
-        // The visible continuation is stale the moment the caret/text moves. Clearing it in the
-        // same tick as the move is what prevents the ghost from lingering and jittering.
-        lastSignature = signature
-        lastChangeAt = Date.now()
-        showSuggestion(null)
-        return
-      }
-
-      // Generate once per pause, not per keystroke and not per poll.
-      if (signature === lastSentSignature || Date.now() - lastChangeAt < 80) return
+      if (signature === lastSentSignature) return
       lastSentSignature = signature
 
       if (!prefix.trim()) {
@@ -677,7 +675,7 @@ export default Plugin.define({
       }
 
       sequence += 1
-      const conversation = isSession ? sessionContext(route.sessionID) : undefined
+      const conversation = route.isSession ? sessionContext(route.sessionID!) : undefined
       const okay = send({
         type: "context",
         protocol: PROTOCOL,
@@ -693,10 +691,133 @@ export default Plugin.define({
         extraContext: conversation,
       })
       debug(`context seq=${sequence} prefix=${prefix.length} conversation=${conversation?.length ?? 0} sent=${okay}`)
+      if (route.isSession && route.sessionID) publishContext(route.sessionID)
     }
 
-    // 50 ms keeps the stale-ghost window short; the body is cheap now (no per-poll excerpt/write).
-    const pollTimer = setInterval(poll, 50)
+    const onBufferContent = () => {
+      const editor = attachedEditor
+      if (!editor) return
+      const route = promptRoute()
+      if (!route || insideDialog(editor)) {
+        detach()
+        return
+      }
+      lastEditor = editor
+      if (Date.now() >= suppressPollUntil) showSuggestion(null)
+      attachPlacement(editor, route.isSession)
+      scheduleSend()
+      if (route.isSession && route.sessionID) publishContext(route.sessionID)
+    }
+
+    const onBufferCursor = () => {
+      const editor = attachedEditor
+      if (!editor) return
+      const route = promptRoute()
+      if (!route || insideDialog(editor)) {
+        detach()
+        return
+      }
+      lastEditor = editor
+      if (placement === "ghost") updateGhost(editor)
+      scheduleSend()
+    }
+
+    const unsubscribe = (target: any, event: string, handler: () => void) => {
+      if (!target) return
+      try {
+        if (typeof target.off === "function") target.off(event, handler)
+        else if (typeof target.removeListener === "function") target.removeListener(event, handler)
+      } catch {
+        // The buffer may already be destroyed.
+      }
+    }
+
+    function detach() {
+      unsubscribe(attachedBuffer, "content-changed", onBufferContent)
+      unsubscribe(attachedBuffer, "cursor-changed", onBufferCursor)
+      attachedEditor = null
+      attachedBuffer = null
+      if (sendTimer) {
+        clearTimeout(sendTimer)
+        sendTimer = null
+      }
+      if (fallbackTimer) {
+        clearInterval(fallbackTimer)
+        fallbackTimer = null
+      }
+      setGhostRect(null)
+      showSuggestion(null)
+      if (!lastDismissed) {
+        lastDismissed = true
+        send({ type: "dismiss" })
+      }
+    }
+
+    function attach(editor: any) {
+      if (!editor || editor.isDestroyed) {
+        detach()
+        return
+      }
+      const route = promptRoute()
+      if (!route || insideDialog(editor)) {
+        detach()
+        return
+      }
+      if (attachedEditor === editor) return
+      detach()
+      lastDismissed = false
+      attachedEditor = editor
+      attachedBuffer = editor.editBuffer ?? null
+      lastEditor = editor
+      const hasBufferEvents = typeof attachedBuffer?.on === "function"
+      if (hasBufferEvents) {
+        attachedBuffer.on("content-changed", onBufferContent)
+        attachedBuffer.on("cursor-changed", onBufferCursor)
+      } else {
+        // Older OpenTUI: keep a cheap 2 Hz fallback rather than the old 20 Hz sampler.
+        note("EditBuffer events unavailable; using a 500 ms fallback")
+        fallbackTimer = setInterval(() => {
+          onBufferContent()
+          onBufferCursor()
+        }, 500)
+      }
+      note(`composer attached (events=${hasBufferEvents})`)
+      attachPlacement(editor, route.isSession)
+      if (!loggedEditor) {
+        loggedEditor = true
+        debug(`editor attached plainText=${(editor.plainText ?? "").length}`)
+      }
+      scheduleSend()
+      if (route.isSession && route.sessionID) publishContext(route.sessionID)
+    }
+
+    const onFocusedEditor = (editor: any) => {
+      if (!editor || editor.isDestroyed || insideDialog(editor)) {
+        detach()
+        return
+      }
+      attach(editor)
+    }
+
+    const renderer = (context as any).renderer
+    if (typeof renderer?.on === "function") {
+      renderer.on("focused_editor", onFocusedEditor)
+    } else {
+      note("renderer focus events unavailable; using the idle attach fallback")
+    }
+    // Attach if the composer is already focused when the plugin loads.
+    onFocusedEditor(renderer?.currentFocusedEditor)
+
+    // The external-editor hand-off is not latency critical, and this also covers a composer that
+    // was focused before the event subscription existed. It reads only focus identity and the
+    // session message key; it never reads the buffer.
+    const idleTimer = setInterval(() => {
+      if (!attachedEditor || attachedEditor.isDestroyed) {
+        onFocusedEditor(renderer?.currentFocusedEditor)
+      }
+      const route = promptRoute()
+      if (route?.isSession && route.sessionID) publishContext(route.sessionID)
+    }, 1000)
 
     // MARK: - UI
 
@@ -795,7 +916,13 @@ export default Plugin.define({
 
     return () => {
       stopped = true
-      clearInterval(pollTimer)
+      clearInterval(idleTimer)
+      try {
+        renderer?.off?.("focused_editor", onFocusedEditor)
+      } catch {
+        // The renderer may already be gone.
+      }
+      detach()
       if (reconnectTimer) clearTimeout(reconnectTimer)
       teardown()
       try {

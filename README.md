@@ -60,9 +60,12 @@ The plugin connects to the Unix socket named in
 
 ## How it works
 
-1. Every ~50 ms the plugin reads the focused composer (`renderer.currentFocusedEditor`) and the
-   current session id.
-2. When the draft changes (and the route is a session, not a dialog), it sends:
+1. The plugin attaches when the composer gains focus (`focused_editor`) and subscribes to the
+   textarea's `content-changed` and `cursor-changed` events — the same events the host UI uses.
+   There is no polling and no periodic buffer read; it also attaches once at load if the composer
+   is already focused.
+2. On content or cursor changes (and when the route is a session or the home composer), it
+   debounces for a short pause and sends:
    - the bounded text before/after the caret,
    - the last ~10 conversation turns (bounded),
    to Cotabby over the same Unix-socket bridge the Neovim plugin uses.
