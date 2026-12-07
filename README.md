@@ -35,6 +35,21 @@ npm. Add it to your global CLI config (`~/.config/opencode/cli.json`):
 }
 ```
 
+The object form is equivalent and only needs `options` when you want to override a default:
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": [
+    {
+      "package": "github:iaurman/opencode-cotabby-bridge"
+    }
+  ]
+}
+```
+
+The default `placement` is `ghost` (inline at the caret), so no options are required.
+
 The repository ships a `package.json` with a `./tui` export, which is what the GitHub install uses.
 
 > `opencode-cotabby-bridge` is **not on npm yet**. Use the `github:` spec above (or the local clone
@@ -116,7 +131,8 @@ A normal nvim session ignores the hand-off.
 }
 ```
 
-From a clone, use the absolute path to the clone as `package` instead.
+From a clone, use the absolute path to the clone as `package` instead. Omit `options` entirely to
+keep the default `ghost` placement.
 
 `model` and `footer` reuse an existing row, so they cannot shift layout. `composer` always reserves
 one row, which is also shift-free but costs a permanent line.

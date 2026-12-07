@@ -92,20 +92,16 @@ export default Plugin.define({
       null,
     )
     const [ghostText, setGhostText] = createSignal("")
-    // "model" (default): append a text renderable to the composer's own model row, which uses
-    // `justifyContent: space-between`, so the prediction lands at the right end of the same line as
-    // "Build auto · model". "footer": the bottom status row. "composer": a reserved row above the
-    // input. The model row is not a documented slot, so it is attached through OpenTUI renderables
-    // and falls back to the footer row if the row cannot be found.
+    // `placement` is optional and defaults to "ghost": an inline overlay at the caret. The
+    // alternatives are "model" (append to the composer's model row), "footer" (status row), and
+    // "composer" (reserved row above the input). An unknown value keeps the default.
     const requestedPlacement = (context as any).options?.placement
     const placement: "model" | "footer" | "composer" | "ghost" =
-      requestedPlacement === "footer"
-        ? "footer"
-        : requestedPlacement === "composer"
-          ? "composer"
-          : requestedPlacement === "model"
-            ? "model"
-            : "ghost"
+      requestedPlacement === "model" ||
+      requestedPlacement === "footer" ||
+      requestedPlacement === "composer"
+        ? requestedPlacement
+        : "ghost"
 
     // Point any child process (the `prompt.editor` nvim) at the conversation hand-off file.
     try {
