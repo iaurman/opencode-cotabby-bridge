@@ -2,11 +2,11 @@
 
 Cotabby inline completion for the **OpenCode TUI** (OpenCode V2).
 
-This is the OpenCode counterpart to [`nvim-cotabby-bridge`](../nvim-cotabby-bridge). It reads the
-message you are composing, sends it (plus a bounded excerpt of the session conversation) to the
-local Cotabby app, paints Cotabby's suggestion just above the composer, and inserts the accepted
-text. It registers **no accept keybinding**: Cotabby owns the accept gesture, exactly like the
-Neovim plugin.
+This is the OpenCode counterpart to
+[`nvim-cotabby-bridge`](https://github.com/iaurman/nvim-cotabby-bridge). It reads the message you are
+composing, sends it (plus a bounded excerpt of the session conversation) to the local Cotabby app,
+paints Cotabby's suggestion at the caret, and inserts the accepted text. It registers **no accept
+keybinding**: Cotabby owns the accept gesture, exactly like the Neovim plugin.
 
 ## Why it can use OpenCode context
 
@@ -17,18 +17,38 @@ selected engine is a remote OpenAI-compatible endpoint.
 
 ## Requirements
 
-- Cotabby built from this workspace (the `Cotabby Dev` app or a build of the `Cotabby` scheme that
-  includes `Services/Bridge`).
+- macOS with Cotabby running a build that includes the external-editor bridge (the
+  [`iaurman/cotabby`](https://github.com/iaurman/cotabby) fork until it lands upstream).
 - OpenCode V2 with TUI plugins enabled.
 
 ## Install
 
-Add the plugin directory to your global CLI config (`~/.config/opencode/cli.json`):
+### From npm
+
+> The package name resolves once `opencode-cotabby-bridge` is published to npm. Until then, use the
+> local-clone option below.
+
+Add the package to your global CLI config (`~/.config/opencode/cli.json`):
 
 ```json
 {
   "$schema": "https://opencode.ai/v2/cli.json",
-  "plugins": ["/Users/frostfort/aurman/Work/Workbench/40.cotabby-intergration/opencode-cotabby-bridge"]
+  "plugins": ["opencode-cotabby-bridge"]
+}
+```
+
+### From a local clone
+
+```bash
+git clone https://github.com/iaurman/opencode-cotabby-bridge ~/plugins/opencode-cotabby-bridge
+```
+
+Then use the absolute path to that clone (OpenCode does not expand `~` here):
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": ["/Users/you/plugins/opencode-cotabby-bridge"]
 }
 ```
 
@@ -83,12 +103,14 @@ A normal nvim session ignores the hand-off.
 {
   "plugins": [
     {
-      "package": "/Users/frostfort/aurman/Work/Workbench/40.cotabby-intergration/opencode-cotabby-bridge",
+      "package": "opencode-cotabby-bridge",
       "options": { "placement": "model" }
     }
   ]
 }
 ```
+
+From a clone, use the absolute path to the clone as `package` instead of the package name.
 
 `model` and `footer` reuse an existing row, so they cannot shift layout. `composer` always reserves
 one row, which is also shift-free but costs a permanent line.
