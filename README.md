@@ -23,19 +23,22 @@ selected engine is a remote OpenAI-compatible endpoint.
 
 ## Install
 
-### From npm
+### From GitHub (recommended)
 
-> The package name resolves once `opencode-cotabby-bridge` is published to npm. Until then, use the
-> local-clone option below.
-
-Add the package to your global CLI config (`~/.config/opencode/cli.json`):
+OpenCode accepts npm-compatible Git package specs, so the plugin does not need to be published to
+npm. Add it to your global CLI config (`~/.config/opencode/cli.json`):
 
 ```json
 {
   "$schema": "https://opencode.ai/v2/cli.json",
-  "plugins": ["opencode-cotabby-bridge"]
+  "plugins": ["github:iaurman/opencode-cotabby-bridge"]
 }
 ```
+
+The repository ships a `package.json` with a `./tui` export, which is what the GitHub install uses.
+
+> `opencode-cotabby-bridge` is **not on npm yet**. Use the `github:` spec above (or the local clone
+> below), not the bare package name.
 
 ### From a local clone
 
@@ -106,21 +109,22 @@ A normal nvim session ignores the hand-off.
 {
   "plugins": [
     {
-      "package": "opencode-cotabby-bridge",
+      "package": "github:iaurman/opencode-cotabby-bridge",
       "options": { "placement": "model" }
     }
   ]
 }
 ```
 
-From a clone, use the absolute path to the clone as `package` instead of the package name.
+From a clone, use the absolute path to the clone as `package` instead.
 
 `model` and `footer` reuse an existing row, so they cannot shift layout. `composer` always reserves
 one row, which is also shift-free but costs a permanent line.
 
 The model row is a host renderable rather than a documented slot, so the plugin appends a
-`TextRenderable` to it and reattaches on each poll (composer rows are recreated per session). If
-the row cannot be found, the plugin falls back to the footer row automatically.
+`TextRenderable` to it and reattaches when the composer attaches or its text changes (composer rows
+are recreated per session). If the row cannot be found, the plugin falls back to the footer row
+automatically.
 
 ## Caveat: renderer access
 
