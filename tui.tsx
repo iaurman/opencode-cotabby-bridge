@@ -96,8 +96,8 @@ export default Plugin.define({
     // Whether the suggestion can be painted as a true inline continuation. That only reads
     // correctly when the caret has nothing after it on its line; otherwise the text that follows
     // would be shifted and the "ghost" would look like inserted content. In that case the
-    // suggestion moves to the footer's bottom-right status row instead. This is automatic: there
-    // is no placement option to choose any more.
+    // suggestion moves to the right end of the composer's model row. This is automatic: there is
+    // no placement option to choose any more.
     const [inlineSlot, setInlineSlot] = createSignal(true)
 
     // Point any child process (the `prompt.editor` nvim) at the conversation hand-off file.
@@ -124,7 +124,6 @@ export default Plugin.define({
     let lastEditor: any = null
     let lastDraft = { prefix: "", suffix: "" }
     let ghostLogged = false
-    let footerLogged = false
     // The focused composer and its EditBuffer subscriptions. Updates are event-driven; there is no
     // per-tick `plainText` read.
     let attachedEditor: any = null
@@ -427,10 +426,6 @@ export default Plugin.define({
       const cursor = editor.visualCursor
       const rendererWidth = (context as any).renderer?.width ?? 0
       if (midLine || !cursor || rendererWidth <= 0) {
-        if (midLine && !footerLogged) {
-          footerLogged = true
-          note("model-row placement active (caret is mid-line)")
-        }
         setInlineSlot(false)
         setGhostRect(null)
         setModelContent()
@@ -883,7 +878,6 @@ export default Plugin.define({
       ],
     }))
 
-    note("cotabby.completion loaded (auto placement: inline or model row)")
     connect()
 
     return () => {
