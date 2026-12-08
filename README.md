@@ -5,8 +5,8 @@ Cotabby inline completion for the **OpenCode TUI** (OpenCode V2).
 This is the OpenCode counterpart to
 [`nvim-cotabby-bridge`](https://github.com/iaurman/nvim-cotabby-bridge). It reads the message you are
 composing, sends it (plus a bounded excerpt of the session conversation) to the local Cotabby app,
-paints Cotabby's suggestion at the caret, and inserts the accepted text. It registers **no accept
-keybinding**: Cotabby owns the accept gesture, exactly like the Neovim plugin.
+paints Cotabby's suggestion, and inserts the accepted text. It registers **no accept keybinding**:
+Cotabby owns the accept gesture, exactly like the Neovim plugin.
 
 ## Why it can use OpenCode context
 
@@ -34,21 +34,6 @@ npm. Add it to your global CLI config (`~/.config/opencode/cli.json`):
   "plugins": ["github:iaurman/opencode-cotabby-bridge"]
 }
 ```
-
-The object form is equivalent and only needs `options` when you want to override a default:
-
-```json
-{
-  "$schema": "https://opencode.ai/v2/cli.json",
-  "plugins": [
-    {
-      "package": "github:iaurman/opencode-cotabby-bridge"
-    }
-  ]
-}
-```
-
-The default `placement` is `ghost` (inline at the caret), so no options are required.
 
 The repository ships a `package.json` with a `./tui` export, which is what the GitHub install uses.
 
@@ -88,9 +73,8 @@ The plugin connects to the Unix socket named in
    - the last ~10 conversation turns (bounded),
    to Cotabby over the same Unix-socket bridge the Neovim plugin uses.
 3. Cotabby generates through its normal engine/settings pipeline and pushes `suggestion`.
-4. By default the plugin draws it as **inline ghost text at the caret**. `placement` also supports
-   the model row (`Build auto · model   ⤷ prediction`), the footer status row, and a reserved row
-   above the input (see below).
+4. It draws the suggestion automatically (see [Placement](#placement)): inline ghost text when the
+   caret is at the end of its line, otherwise the bottom-right footer status row.
 5. Pressing your Cotabby accept key makes Cotabby swallow the key and push `accept`; the plugin
    calls `insertText` on the composer. Repeated Tab advances word by word. The plugin deliberately
    does **not** request a new generation after each accept, so rapid presses consume Cotabby's
@@ -111,36 +95,19 @@ A normal nvim session ignores the hand-off.
 
 ## Placement
 
-`placement` controls where the prediction is drawn:
+The placement is automatic — there is no option to configure any more:
 
-| Value | Where |
+| Caret | Where the suggestion is drawn |
 | --- | --- |
-| `"ghost"` (default) | True inline ghost text at the caret (absolute overlay; shown while the caret is at the end) |
-| `"model"` | Sessions: right end of the model row. Home: a reserved row above the input |
-| `"footer"` | OpenCode's bottom status row (next to shell/usage) |
-| `"composer"` | A reserved fixed row above the input (sessions use the `session.composer.top` slot; home inserts one) |
+| End of the line (only whitespace after it) | True inline ghost text at the caret (absolute overlay) |
+| Middle of the line (text after it) | The prompt footer's bottom-right status row |
 
-```json
-{
-  "plugins": [
-    {
-      "package": "github:iaurman/opencode-cotabby-bridge",
-      "options": { "placement": "model" }
-    }
-  ]
-}
-```
+An inline ghost mid-line would push the text that follows it aside and read as if it had already
+been inserted, so the plugin switches to the footer row there. It also switches to the footer when
+the caret's on-screen cell cannot be measured. Both surfaces are claimed permanently, so showing or
+hiding a suggestion never changes the composer's height.
 
-From a clone, use the absolute path to the clone as `package` instead. Omit `options` entirely to
-keep the default `ghost` placement.
-
-`model` and `footer` reuse an existing row, so they cannot shift layout. `composer` always reserves
-one row, which is also shift-free but costs a permanent line.
-
-The model row is a host renderable rather than a documented slot, so the plugin appends a
-`TextRenderable` to it and reattaches when the composer attaches or its text changes (composer rows
-are recreated per session). If the row cannot be found, the plugin falls back to the footer row
-automatically.
+From a clone, use the absolute path to the clone as the `package` value.
 
 ## Caveat: renderer access
 
@@ -159,13 +126,11 @@ A palette command **Cotabby: completion status** reports whether the plugin is c
 
 ## Limitations
 
-- The `"ghost"` overlay is positioned from the textarea's `visualCursor` and `x`/`y` in terminal
-  cells. It is not virtual text inside the buffer; it is only shown while the caret is at the end,
-  and if OpenTUI changes those geometry fields it is simply hidden. `model`/`footer`/`composer`
-  remain available.
-- The `"model"` placement appends a renderable to the composer's model row, which is also an
-  OpenTUI internal. If a future OpenCode release changes that row, the plugin falls back to the
-  footer row instead of breaking.
+- The inline ghost overlay is positioned from the textarea's `visualCursor` and `x`/`y` in terminal
+  cells. It is not virtual text inside the buffer, and if OpenTUI changes those geometry fields it
+  is simply hidden — the suggestion then appears in the footer row instead.
+- The footer surface is the documented `prompt.footer.status` slot, so it does not depend on
+  composer internals.
 - If both the Neovim plugin and this plugin are connected, the last editor to send context owns the
   live suggestion. Both run inside the same terminal (Alacritty), so Cotabby cannot tell the two
   windows apart by bundle id; typing in one naturally takes over.
