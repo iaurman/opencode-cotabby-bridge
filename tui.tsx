@@ -3,8 +3,8 @@
 // This is the OpenCode counterpart to nvim-cotabby-bridge. It:
 //   1. reads the composer draft from OpenCode's focused editor,
 //   2. sends it (plus a bounded excerpt of the session conversation) to the Cotabby app,
-//   3. renders Cotabby's suggestion inline at the caret, or in the bottom-right status row when
-//      the caret is in the middle of a line, and
+//   3. renders Cotabby's suggestion inline at the caret, or at the right end of the composer's
+//      model row when the caret is in the middle of a line, and
 //   4. inserts the accepted text when Cotabby sends `accept`.
 //
 // Division of responsibility matches the Neovim plugin: OpenCode owns the text and the screen,
@@ -16,6 +16,7 @@
 // real inline completion. Everything is guarded so a future OpenCode change degrades to "no
 // suggestions" instead of breaking the TUI.
 import { Plugin } from "@opencode/plugin/tui"
+import { TextRenderable } from "@opentui/core"
 import { Show, createSignal } from "solid-js"
 import { createConnection } from "node:net"
 import { appendFileSync, chmodSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
@@ -287,9 +288,101 @@ export default Plugin.define({
       return `${firstLine}${value.text.includes("\n") ? " …" : ""}`
     }
 
+    // The composer's model row (`Build auto · model · provider`) is the "bottom right" surface for
+    // mid-line suggestions. It is a host renderable rather than a documented slot, so the plugin
+    // appends one text renderable to it; the row's `justifyContent: "space-between"` pushes that
+    // text to the right end of the same line. `modelAttached` tracks whether that worked, and the
+    // prompt footer row is used only as a fallback.
+    const [modelAttached, setModelAttached] = createSignal(false)
+    let modelText: any = null
+
+    const setModelContent = () => {
+      if (!modelText || modelText.isDestroyed) return
+      // Inline placement already paints the text at the caret; duplicating it on the model row
+      // would show the same suggestion twice.
+      const text = inlineSlot() ? "" : formatSuggestion(suggestion())
+      try {
+        if (modelText.content !== text) modelText.content = text
+      } catch {
+        try {
+          modelText.setText?.(text)
+        } catch {
+          // The row is gone; the next attach recreates it.
+        }
+      }
+    }
+
+    // OpenTUI text renderables expose `chunks` (their styled content); plain boxes and images do
+    // not. This distinguishes the model row from the optional image-preview box.
+    const hasText = (node: any, depth = 0): boolean => {
+      if (!node || depth > 5) return false
+      if (node.chunks !== undefined) return true
+      const kids = node.getChildren?.() ?? []
+      return kids.some((child: any) => hasText(child, depth + 1))
+    }
+
+    // The composer is `[textarea, modelRow, ...]` inside one box. The model row is the only
+    // non-editor child that contains text (the optional image-preview box contains images).
+    const attachModelText = (editor: any) => {
+      if (!editor || editor.isDestroyed) {
+        setModelAttached(false)
+        return
+      }
+      if (modelText?.isDestroyed) modelText = null
+      const parent = editor.parent
+      const children = parent?.getChildren?.() ?? []
+      if (children.length === 0) {
+        setModelAttached(false)
+        return
+      }
+      const candidates = children.filter((child: any) => child !== editor)
+      const row = candidates.find((child: any) => hasText(child)) ?? candidates[0]
+      if (!row || typeof row.add !== "function") {
+        setModelAttached(false)
+        return
+      }
+      if (!modelText) {
+        try {
+          modelText = new TextRenderable((context as any).renderer, {
+            content: "",
+            fg: context.theme.text.muted,
+            wrapMode: "none",
+            truncate: true,
+            flexShrink: 1,
+            minWidth: 0,
+            marginLeft: 2,
+          })
+        } catch (error) {
+          note(`model row text could not be created: ${String(error)}`)
+          setModelAttached(false)
+          return
+        }
+      }
+      if (modelText.parent && modelText.parent !== row) {
+        try {
+          modelText.parent.remove(modelText)
+        } catch {
+          // Parent already gone.
+        }
+      }
+      if (!(row.getChildren?.() ?? []).includes(modelText)) {
+        try {
+          row.add(modelText)
+          note("prediction attached to the model row")
+        } catch (error) {
+          note(`model row add failed: ${String(error)}`)
+          setModelAttached(false)
+          return
+        }
+      }
+      setModelAttached(true)
+      setModelContent()
+    }
+
     const showSuggestion = (value: Suggestion | null) => {
       setSuggestion(value)
       setGhostText(formatGhost(value))
+      setModelContent()
     }
 
     // The caret as a string index into `plainText`. `getCursor()` is what `draft()` already trusts
@@ -315,11 +408,13 @@ export default Plugin.define({
     // text; the placeholder is empty-state only), but it exposes `visualCursor` and its own `x`/`y`
     // in terminal cells. An absolutely positioned renderable at that cell looks like true ghost
     // text. It is used only when the caret has nothing after it on its line (or the line cannot be
-    // measured); otherwise `inlineSlot` is false and the footer row paints the suggestion instead.
+    // measured); otherwise `inlineSlot` is false and the model row (or footer fallback) paints the
+    // suggestion instead.
     const updateGhost = (editor: any) => {
       if (!editor || editor.isDestroyed) {
         setInlineSlot(false)
         setGhostRect(null)
+        setModelContent()
         return
       }
       const plain = typeof editor.plainText === "string" ? editor.plainText : ""
@@ -327,17 +422,18 @@ export default Plugin.define({
       const lineEnd = plain.indexOf("\n", offset)
       const lineTail = plain.slice(offset, lineEnd === -1 ? plain.length : lineEnd)
       // Anything visible after the caret on the same line means an inline ghost would push real
-      // text aside and read as if it had already been inserted. Send it to the footer instead.
+      // text aside and read as if it had already been inserted. Send it to the model row instead.
       const midLine = /\S/.test(lineTail)
       const cursor = editor.visualCursor
       const rendererWidth = (context as any).renderer?.width ?? 0
       if (midLine || !cursor || rendererWidth <= 0) {
         if (midLine && !footerLogged) {
           footerLogged = true
-          note("footer placement active (caret is mid-line)")
+          note("model-row placement active (caret is mid-line)")
         }
         setInlineSlot(false)
         setGhostRect(null)
+        setModelContent()
         return
       }
       const originX = Math.trunc(editor.x)
@@ -347,6 +443,7 @@ export default Plugin.define({
       if (left < 0 || top < 0 || left >= rendererWidth) {
         setInlineSlot(false)
         setGhostRect(null)
+        setModelContent()
         return
       }
       const editorWidth = typeof editor.width === "number" ? editor.width : rendererWidth
@@ -355,6 +452,7 @@ export default Plugin.define({
         Math.min(editorWidth - (left - originX) - 1, rendererWidth - left - 1),
       )
       setInlineSlot(true)
+      setModelContent()
       // Only publish a new object when the cell actually changed. Setting a fresh object every
       // poll made the overlay re-apply its layout ~7×/s, which read as jitter even while idle.
       setGhostRect((previous) =>
@@ -453,8 +551,13 @@ export default Plugin.define({
         showSuggestion({ sequence: message.sequence, text: message.text })
         // Anchor (or re-anchor) the suggestion *now*; otherwise it appears at the position from
         // the last update and snaps a moment later, which looks like a jump.
-        if (lastEditor) updateGhost(lastEditor)
-        else setInlineSlot(false)
+        if (lastEditor) {
+          attachModelText(lastEditor)
+          updateGhost(lastEditor)
+        } else {
+          setInlineSlot(false)
+          setModelContent()
+        }
         return
       }
       if (message.type === "hide") {
@@ -579,6 +682,7 @@ export default Plugin.define({
       }
       lastEditor = editor
       if (Date.now() >= suppressPollUntil) showSuggestion(null)
+      attachModelText(editor)
       updateGhost(editor)
       scheduleSend()
       if (route.isSession && route.sessionID) publishContext(route.sessionID)
@@ -593,6 +697,7 @@ export default Plugin.define({
         return
       }
       lastEditor = editor
+      attachModelText(editor)
       updateGhost(editor)
       scheduleSend()
     }
@@ -621,6 +726,7 @@ export default Plugin.define({
         fallbackTimer = null
       }
       setGhostRect(null)
+      setModelAttached(false)
       showSuggestion(null)
       if (!lastDismissed) {
         lastDismissed = true
@@ -657,6 +763,7 @@ export default Plugin.define({
         }, 500)
       }
       note(`composer attached (events=${hasBufferEvents})`)
+      attachModelText(editor)
       updateGhost(editor)
       if (!loggedEditor) {
         loggedEditor = true
@@ -696,12 +803,12 @@ export default Plugin.define({
 
     // MARK: - UI
 
-    // Mid-line suggestions go to the prompt footer's bottom-right status row. That row is always
-    // present, so nothing is inserted or removed from the layout: when a suggestion is live the
-    // box expands and right-aligns the text, and otherwise it renders nothing at all. The inline
-    // ghost is used whenever the caret has no text after it (see `updateGhost`).
+    // Fallback only: if the composer's model row cannot be found, mid-line suggestions use the
+    // prompt footer's bottom-right status row. The box expands and right-aligns while the fallback
+    // is active and renders nothing otherwise.
     const FooterRow = () => {
-      const text = () => (inlineSlot() ? "" : formatSuggestion(suggestion()))
+      const text = () =>
+        !modelAttached() && !inlineSlot() ? formatSuggestion(suggestion()) : ""
       return (
         <box
           flexDirection="row"
@@ -754,9 +861,8 @@ export default Plugin.define({
       </Show>
     )
 
-    // Both surfaces are always claimed. Only one is non-empty at a time, so the host layout is
-    // never asked to grow or shrink: the ghost is an app-root overlay, and the footer row already
-    // exists.
+    // The ghost is an app-root overlay. The footer claim is the fallback for when the model row
+    // cannot be found; it stays empty while the model row is in use.
     context.ui.slot({ append: "app", render: () => <Ghost /> })
     context.ui.slot({ append: "prompt.footer.status", render: () => <FooterRow /> })
 
@@ -777,7 +883,7 @@ export default Plugin.define({
       ],
     }))
 
-    note("cotabby.completion loaded (auto inline/footer placement)")
+    note("cotabby.completion loaded (auto placement: inline or model row)")
     connect()
 
     return () => {

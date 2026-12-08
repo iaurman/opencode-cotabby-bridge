@@ -74,7 +74,7 @@ The plugin connects to the Unix socket named in
    to Cotabby over the same Unix-socket bridge the Neovim plugin uses.
 3. Cotabby generates through its normal engine/settings pipeline and pushes `suggestion`.
 4. It draws the suggestion automatically (see [Placement](#placement)): inline ghost text when the
-   caret is at the end of its line, otherwise the bottom-right footer status row.
+   caret is at the end of its line, otherwise at the right end of the composer's model row.
 5. Pressing your Cotabby accept key makes Cotabby swallow the key and push `accept`; the plugin
    calls `insertText` on the composer. Repeated Tab advances word by word. The plugin deliberately
    does **not** request a new generation after each accept, so rapid presses consume Cotabby's
@@ -100,12 +100,13 @@ The placement is automatic — there is no option to configure any more:
 | Caret | Where the suggestion is drawn |
 | --- | --- |
 | End of the line (only whitespace after it) | True inline ghost text at the caret (absolute overlay) |
-| Middle of the line (text after it) | The prompt footer's bottom-right status row |
+| Middle of the line (text after it) | Right end of the model row: `Build auto · model · provider   ⤷ prediction` |
 
 An inline ghost mid-line would push the text that follows it aside and read as if it had already
-been inserted, so the plugin switches to the footer row there. It also switches to the footer when
-the caret's on-screen cell cannot be measured. Both surfaces are claimed permanently, so showing or
-hiding a suggestion never changes the composer's height.
+been inserted, so the plugin switches to the model row there. It also switches to the model row
+when the caret's on-screen cell cannot be measured. If the model row cannot be found, the prompt
+footer's status row is used as a fallback. Showing or hiding a suggestion never changes the
+composer's height.
 
 From a clone, use the absolute path to the clone as the `package` value.
 
@@ -128,9 +129,10 @@ A palette command **Cotabby: completion status** reports whether the plugin is c
 
 - The inline ghost overlay is positioned from the textarea's `visualCursor` and `x`/`y` in terminal
   cells. It is not virtual text inside the buffer, and if OpenTUI changes those geometry fields it
-  is simply hidden — the suggestion then appears in the footer row instead.
-- The footer surface is the documented `prompt.footer.status` slot, so it does not depend on
-  composer internals.
+  is simply hidden — the suggestion then appears on the model row instead.
+- The model row is a host renderable, not a documented slot, so the plugin finds it through the
+  composer's children and appends a `TextRenderable`. If a future OpenCode release changes that
+  row, the plugin falls back to the documented `prompt.footer.status` slot instead of breaking.
 - If both the Neovim plugin and this plugin are connected, the last editor to send context owns the
   live suggestion. Both run inside the same terminal (Alacritty), so Cotabby cannot tell the two
   windows apart by bundle id; typing in one naturally takes over.

@@ -12,10 +12,19 @@
   ],
   "keywords": [
     "opencode",
+    "opencode-plugin",
     "cotabby",
     "autocomplete",
     "tui"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/iaurman/opencode-cotabby-bridge.git"
+  },
+  "homepage": "https://github.com/iaurman/opencode-cotabby-bridge#readme",
+  "bugs": {
+    "url": "https://github.com/iaurman/opencode-cotabby-bridge/issues"
+  },
   "dependencies": {
     "@opencode/plugin": "latest"
   },
