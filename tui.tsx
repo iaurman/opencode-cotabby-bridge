@@ -123,6 +123,7 @@ export default Plugin.define({
     let lastEditor: any = null
     let lastDraft = { prefix: "", suffix: "" }
     let ghostLogged = false
+    let footerLogged = false
     // The focused composer and its EditBuffer subscriptions. Updates are event-driven; there is no
     // per-tick `plainText` read.
     let attachedEditor: any = null
@@ -291,6 +292,25 @@ export default Plugin.define({
       setGhostText(formatGhost(value))
     }
 
+    // The caret as a string index into `plainText`. `getCursor()` is what `draft()` already trusts
+    // for the context request, so using it here keeps the render decision and the sent context in
+    // agreement. `cursorOffset` is the fallback for older OpenTUI builds.
+    const caretOffset = (editor: any, text: string): number => {
+      if (typeof editor.getCursor === "function") {
+        const cursor = editor.getCursor()
+        if (cursor && typeof cursor.row === "number" && typeof cursor.col === "number") {
+          const lines = text.split("\n")
+          const row = Math.max(0, Math.min(cursor.row, lines.length - 1))
+          let offset = 0
+          for (let index = 0; index < row; index += 1) offset += (lines[index] ?? "").length + 1
+          return offset + Math.max(0, Math.min(cursor.col, (lines[row] ?? "").length))
+        }
+      }
+      return typeof editor.cursorOffset === "number"
+        ? Math.max(0, Math.min(editor.cursorOffset, text.length))
+        : text.length
+    }
+
     // Inline ghost overlay. OpenTUI's textarea has no virtual-text API (extmarks only style real
     // text; the placeholder is empty-state only), but it exposes `visualCursor` and its own `x`/`y`
     // in terminal cells. An absolutely positioned renderable at that cell looks like true ghost
@@ -303,10 +323,7 @@ export default Plugin.define({
         return
       }
       const plain = typeof editor.plainText === "string" ? editor.plainText : ""
-      const offset =
-        typeof editor.cursorOffset === "number"
-          ? Math.max(0, Math.min(editor.cursorOffset, plain.length))
-          : plain.length
+      const offset = caretOffset(editor, plain)
       const lineEnd = plain.indexOf("\n", offset)
       const lineTail = plain.slice(offset, lineEnd === -1 ? plain.length : lineEnd)
       // Anything visible after the caret on the same line means an inline ghost would push real
@@ -315,6 +332,10 @@ export default Plugin.define({
       const cursor = editor.visualCursor
       const rendererWidth = (context as any).renderer?.width ?? 0
       if (midLine || !cursor || rendererWidth <= 0) {
+        if (midLine && !footerLogged) {
+          footerLogged = true
+          note("footer placement active (caret is mid-line)")
+        }
         setInlineSlot(false)
         setGhostRect(null)
         return
@@ -756,6 +777,7 @@ export default Plugin.define({
       ],
     }))
 
+    note("cotabby.completion loaded (auto inline/footer placement)")
     connect()
 
     return () => {
