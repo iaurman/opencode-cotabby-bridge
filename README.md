@@ -4,6 +4,8 @@
 > This cotabby API this plugin relies on is currently not merged in the main cotabby repo.
 > You have to use [this fork](https://github.com/iaurman/cotabby/tree/main) for now.
 
+https://github.com/user-attachments/assets/8e9cf3f6-2c77-4d2a-aaee-5cf57b25fb30
+
 Cotabby inline completion for the **OpenCode TUI** (OpenCode V2).
 
 This is the OpenCode counterpart to
